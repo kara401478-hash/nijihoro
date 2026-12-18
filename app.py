@@ -13,7 +13,8 @@ import streamlit as st
 from holodex_client import (
     ORGS,
     dedupe_videos,
-    fetch_live_and_upcoming,
+    _get_api_key,
+    fetch_live_and_upcoming_with_status,
     is_allowed_cross_org,
 )
 
@@ -236,13 +237,18 @@ if not selected_orgs:
 
 @st.cache_data(ttl=60)
 def load_videos(orgs):
-    return fetch_live_and_upcoming(list(orgs))
+    return fetch_live_and_upcoming_with_status(list(orgs))
 
 
 if refresh:
     load_videos.clear()
 
-videos = load_videos(tuple(selected_orgs))
+videos, _failed_orgs = load_videos(tuple(selected_orgs))
+if _failed_orgs:
+    st.error(
+        f"Holodexからデータを取得できませんでした: {', '.join(_failed_orgs)}"
+        "(APIキー未設定/無効、またはHolodex側の障害の可能性)"
+    )
 videos = dedupe_videos(videos)
 _diag = [("取得(重複除去後)", len(videos))]
 _diag_orgs = sorted({str(v.get("_org", "")) for v in videos})
@@ -301,6 +307,8 @@ with st.sidebar.expander("🛠 診断情報"):
     for _k, _n in _diag:
         st.write(f"{_k}: {_n}件")
     st.write("検出したorg値:", _diag_orgs)
+    st.write("APIキー設定:", "あり" if _get_api_key() else "なし")
+    st.write("取得失敗org:", _failed_orgs or "なし")
 
 live_videos_raw = [v for v in videos if v.get("status") == "live"]
 upcoming_videos = [v for v in videos if v.get("status") == "upcoming"]
