@@ -244,13 +244,16 @@ if refresh:
 
 videos = load_videos(tuple(selected_orgs))
 videos = dedupe_videos(videos)
+_diag = [("取得(重複除去後)", len(videos))]
+_diag_orgs = sorted({str(v.get("_org", "")) for v in videos})
 
 # チャンネル自身の本来のorgが Nijisanji/Hololive 以外(774inc等)のものは、
 # コラボ配信などで紛れ込むことがあるため非表示にする。
 videos = [
     v for v in videos
-    if any(o in v.get("_org", "").split("/") for o in ORGS)
+    if any(o.lower() in v.get("_org", "").lower().split("/") for o in ORGS)
 ]
+_diag.append(("箱フィルタ後", len(videos)))
 
 # 複数org(例: "Nijisanji/Hololive")にまたがって出てくるチャンネルは、
 # 正規のコラボではなくHolodex側の分類ミスであるケースがほとんどのため、
@@ -292,6 +295,12 @@ if keyword:
     videos = [
         v for v in videos if keyword.lower() in v.get("channel", {}).get("name", "").lower()
     ]
+
+_diag.append(("全フィルタ後", len(videos)))
+with st.sidebar.expander("🛠 診断情報"):
+    for _k, _n in _diag:
+        st.write(f"{_k}: {_n}件")
+    st.write("検出したorg値:", _diag_orgs)
 
 live_videos_raw = [v for v in videos if v.get("status") == "live"]
 upcoming_videos = [v for v in videos if v.get("status") == "upcoming"]
