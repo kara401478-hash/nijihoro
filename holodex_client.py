@@ -111,7 +111,12 @@ def fetch_live_and_upcoming_with_status(
             # 都合で本来と違うorgの結果にチャンネルが紛れ込むことがあるため、
             # チャンネル自身の申告(channel.org)の方が信頼できる。
             channel_true_org = (item.get("channel", {}) or {}).get("org")
-            item["_org"] = channel_true_org or org
+            canon = {o.lower(): o for o in ORGS}
+            if channel_true_org:
+                # 表記ゆれ(大文字小文字・空白)を吸収して正規のorg名に揃える
+                item["_org"] = canon.get(str(channel_true_org).strip().lower(), channel_true_org)
+            else:
+                item["_org"] = org
         results.extend(org_data)
     return results, failed_orgs
 
