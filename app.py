@@ -6,10 +6,16 @@
   streamlit run app.py
 """
 import html
+import importlib
 from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 
 import streamlit as st
+
+import holodex_client
+
+# 更新後に古いモジュールが残ると ImportError になるため、毎回読み込み直す
+importlib.reload(holodex_client)
 
 from holodex_client import (
     ORGS,
