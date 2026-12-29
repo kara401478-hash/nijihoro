@@ -17,6 +17,7 @@ from holodex_client import (
     _get_api_key,
     fetch_live_and_upcoming_with_status,
     fetch_past_with_status,
+    fetch_channels_with_status,
     is_allowed_cross_org,
 )
 
@@ -234,18 +235,64 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+# --- お気に入り ---
+# 値はチャンネル名に含まれる文字(空白は無視・大文字小文字は区別しない)。
+# 先頭が "^" のものは「名前の先頭が一致」(短い名前の誤ヒット防止)。
+MEMBERS = {
+    "葛葉": ["葛葉", "kuzuha"],
+    "叶": ["^叶", "^kanae"],
+    "宝鐘マリン": ["宝鐘マリン", "houshoumarine"],
+    "雪花ラミィ": ["雪花ラミィ", "yukihanalamy"],
+    "博衣こより": ["博衣こより", "hakuikoyori"],
+    "白銀ノエル": ["白銀ノエル", "shiroganenoel"],
+    "加賀美ハヤト": ["加賀美ハヤト", "hayatokagami", "kagamihayato"],
+    "早乙女ベリー": ["早乙女ベリー", "saotomeberry", "saotomeberyl"],
+    "十河ののは": ["十河ののは", "sogawanonoha", "togawanonoha"],
+    "鈴原るる": ["鈴原るる", "suzuharalulu"],
+    "渚トラウト": ["渚トラウト", "nagisatrout"],
+}
+# ユニットは「公式チャンネル + メンバー全員」を表示する
+UNITS = {
+    "クロノワール": ["chronoir", "くろのわーる", "葛葉", "kuzuha", "^叶", "^kanae"],
+    "ろふまお": [
+        "rof-mao", "rofmao", "ろふまお", "剣持刀也", "kenmochitoya", "不破湊",
+        "fuwaminato", "甲斐田晴", "kaidaharu", *MEMBERS["加賀美ハヤト"],
+    ],
+}
+FAVORITES = {**MEMBERS, **UNITS}
+
+
+def is_favorite(channel: dict, favorite: str) -> bool:
+    names = [
+        "".join((channel.get(k) or "").split()).lower()
+        for k in ("name", "english_name")
+    ]
+    for marker in FAVORITES[favorite]:
+        head = marker.startswith("^")
+        marker = marker.lstrip("^").lower()
+        if any(n.startswith(marker) if head else marker in n for n in names):
+            return True
+    return False
+
+
 # --- サイドバー: フィルタ ---
 with st.sidebar:
     st.header("フィルタ")
     selected_orgs = st.multiselect("箱を選択", ORGS, default=ORGS)
-    keyword = st.text_input("推し検索(チャンネル名の一部)", "")
+    favorite = st.selectbox(
+        "お気に入りから選ぶ", [None, *FAVORITES],
+        format_func=lambda f: f or "指定なし",
+    )
+    keyword = st.text_input(
+        "推し検索(チャンネル名の一部)", "", disabled=bool(favorite)
+    )
+    if favorite:
+        keyword = ""
     status_filter = st.radio("表示状態", ["すべて", "配信中のみ", "配信予定のみ", "過去の配信"], index=0)
     is_past = status_filter == "過去の配信"
     if is_past:
-        past_days = st.radio(
-            "期間", [1, 2, 3], index=2, horizontal=True,
-            format_func=lambda n: f"{n * 24}時間",
-        )
+        # ライバーの選択肢と期間は、下の定義後に描画する
+        past_box = st.container()
         title_keyword = st.text_input("タイトル検索(例: マイクラ、歌枠)", "")
     show_en = st.checkbox("海外勢(EN/ID)も表示する", value=True)
     refresh = st.button("🔄 最新の情報に更新")
@@ -261,16 +308,58 @@ def load_videos(orgs):
 
 
 @st.cache_data(ttl=600)
-def load_past_videos(orgs, days):
-    return fetch_past_with_status(list(orgs), days=days)
+def load_past_videos(orgs, days, channel_id=None):
+    return fetch_past_with_status(list(orgs), days=days, channel_id=channel_id)
+
+
+@st.cache_data(ttl=86400)
+def load_channels(orgs):
+    return fetch_channels_with_status(list(orgs))
 
 
 if refresh:
     load_videos.clear()
     load_past_videos.clear()
+    load_channels.clear()
 
 if is_past:
-    videos, _failed_orgs = load_past_videos(tuple(selected_orgs), past_days)
+    channels, channel_failed = load_channels(tuple(selected_orgs))
+    names = {
+        c["id"]: c.get("name", c["id"])
+        for c in channels
+        if not is_holostars(c.get("name", ""))
+        and (show_en or not is_overseas_channel(c))
+        and keyword.lower() in c.get("name", "").lower()
+    }
+    with past_box:
+        if channel_failed:
+            st.caption("⚠️ ライバー一覧の一部が取得できませんでした")
+        if favorite:
+            channel_ids = [c["id"] for c in channels if is_favorite(c, favorite)]
+        else:
+            channel_id = st.selectbox(
+                "ライバー指定(1人選ぶと1ヶ月まで表示)",
+                [None] + sorted(names, key=names.get),
+                format_func=lambda i: names.get(i, "全員"),
+            )
+            channel_ids = [channel_id] if channel_id else []
+        labels = {1: "24時間", 2: "48時間", 3: "3日", 7: "1週間"}
+        if channel_ids:
+            labels[30] = "1ヶ月"
+        past_days = st.radio(
+            "期間", list(labels), index=2, horizontal=True, format_func=labels.get
+        )
+    if favorite and not channel_ids:
+        st.warning(f"「{favorite}」のチャンネルが見つかりませんでした。箱の選択を確認してください。")
+        videos, _failed_orgs = [], []
+    elif channel_ids:
+        videos, _failed_orgs = [], []
+        for cid in channel_ids:
+            found, failed = load_past_videos(tuple(selected_orgs), past_days, cid)
+            videos += found
+            _failed_orgs += failed
+    else:
+        videos, _failed_orgs = load_past_videos(tuple(selected_orgs), past_days)
 else:
     videos, _failed_orgs = load_videos(tuple(selected_orgs))
 if _failed_orgs:
@@ -325,6 +414,9 @@ if not show_en:
         v for v in videos
         if not is_overseas_channel(v.get("channel", {}))
     ]
+
+if favorite:
+    videos = [v for v in videos if is_favorite(v.get("channel", {}), favorite)]
 
 if keyword:
     videos = [

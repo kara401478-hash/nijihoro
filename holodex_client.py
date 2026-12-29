@@ -156,11 +156,11 @@ def dedupe_videos(items: list[dict]) -> list[dict]:
 
 
 PAGE_SIZE = 50
-MAX_PAGES = 30  # 取りすぎ防止(1orgあたり最大1500件)
+MAX_PAGES = 80  # 取りすぎ防止(1回の検索で最大4000件)
 
 
 def fetch_past_with_status(
-    orgs: list[str], days: int = 3
+    orgs: list[str], days: int = 3, channel_id: str | None = None
 ) -> tuple[list[dict], list[str]]:
     """
     直近 days 日分の終了した配信を取得する。
@@ -171,9 +171,11 @@ def fetch_past_with_status(
     since = datetime.now(timezone.utc) - timedelta(days=days)
     results: list[dict] = []
     failed_orgs: list[str] = []
-    for org in orgs:
+    # channel_id 指定時はそのライバーだけを1回検索する
+    targets = [None] if channel_id else orgs
+    for org in targets:
         params = {
-            "org": org,
+            **({"channel_id": channel_id} if channel_id else {"org": org}),
             "status": "past",
             "type": "stream",
             "from": since.strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -191,10 +193,40 @@ def fetch_past_with_status(
                 data = resp.json()
             except requests.RequestException as e:
                 print(f"[holodex_client] {org} の過去配信の取得に失敗: {e}")
-                failed_orgs.append(org)
+                failed_orgs.append(org or "指定ライバー")
                 break
             for item in data:
-                item["_org"] = _resolve_org(item, org)
+                item["_org"] = _resolve_org(item, org or "")
+            results.extend(data)
+            if len(data) < PAGE_SIZE:
+                break
+        else:
+            print(f"[holodex_client] {org} の過去配信が上限に達したため打ち切り")
+    return results, failed_orgs
+
+
+def fetch_channels_with_status(orgs: list[str]) -> tuple[list[dict], list[str]]:
+    """org に所属するライバーのチャンネル一覧を取得する(選択肢用)。"""
+    results: list[dict] = []
+    failed_orgs: list[str] = []
+    for org in orgs:
+        for page in range(20):
+            params = {
+                "type": "vtuber",
+                "org": org,
+                "limit": PAGE_SIZE,
+                "offset": page * PAGE_SIZE,
+            }
+            try:
+                resp = requests.get(
+                    f"{BASE_URL}/channels", params=params, headers=_headers(), timeout=15
+                )
+                resp.raise_for_status()
+                data = resp.json()
+            except requests.RequestException as e:
+                print(f"[holodex_client] {org} のチャンネル一覧の取得に失敗: {e}")
+                failed_orgs.append(org)
+                break
             results.extend(data)
             if len(data) < PAGE_SIZE:
                 break
