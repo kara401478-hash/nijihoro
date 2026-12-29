@@ -285,7 +285,7 @@ def is_favorite(channel: dict, favorite: str) -> bool:
 with st.sidebar:
     st.header("フィルタ")
     selected_orgs = st.multiselect("箱を選択", ORGS, default=ORGS)
-    favorite = st.selectbox(
+    favorite = st.radio(
         "お気に入りから選ぶ", [None, *FAVORITES],
         format_func=lambda f: f or "指定なし",
     )
